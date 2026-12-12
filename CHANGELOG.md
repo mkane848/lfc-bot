@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Updated `ws`, which discord.js uses for the Discord gateway connection, from
+  8.21.3 to 8.23.2 for a high-severity advisory (GHSA-37g9-w4hg-h9qr) where a
+  flood of pings could exhaust memory.
+
 ## [1.8.2] - 2026-11-21
 
 ### Fixed
