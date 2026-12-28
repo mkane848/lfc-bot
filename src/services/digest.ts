@@ -155,11 +155,9 @@ async function deliverDigest(
     return { sent: false, channelOk, dmOk, listingCount: collected.length };
   }
 
-  // Inclusive: a listing created in the cutoff's own millisecond after the
-  // selection ran is picked up next time. The price is that one created in
-  // that millisecond before it may be sent twice, and a duplicate is
-  // preferable to dropping a listing.
-  advanceServerWatermark(server.id, cutoff);
+  // A listing created in the cutoff's own millisecond after the selection ran
+  // is picked up next time: its id is higher than any listing sent here.
+  advanceServerWatermark(server.id, cutoff, Math.max(...collected.map((l) => l.id)));
   logDigest(server.id, trigger, collected, { channel: channelOk, dm: dmOk });
   return { sent: true, channelOk, dmOk, listingCount: collected.length };
 }

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A listing posted in the exact millisecond a digest was put together could be
+  sent in two digests. Each listing is now sent once. Existing databases get
+  one new empty column at startup, and nothing already stored changes.
+
 ## [1.8.3] - 2026-12-28
 
 ### Fixed

@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, ne, not, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, lt, lte, ne, not, or, sql } from 'drizzle-orm';
 import { getDb } from '../db/index.js';
 import { listings, servers, type ListingRow, type ServerRow } from '../db/schema.js';
 import { enabledGameIdsFromConfig } from '../games/index.js';
@@ -34,6 +34,7 @@ export function listScheduledServers(): ServerRow[] {
 export function prepareDigestListings(server: ServerRow, cutoff: number = now()): ListingRow[] {
   const db = getDb();
   const from = server.lastDigestAt ?? 0;
+  const lastSentId = server.lastDigestListingId ?? 0;
   return db
     .select()
     .from(listings)
@@ -45,7 +46,11 @@ export function prepareDigestListings(server: ServerRow, cutoff: number = now())
         // have marked it yet.
         gt(listings.expiresAt, cutoff),
         inArray(listings.game, enabledGameIdsFromConfig(server.enabledGames)),
-        gte(listings.createdAt, from),
+        // In the watermark's own millisecond, only what the last digest didn't send.
+        or(
+          gt(listings.createdAt, from),
+          and(eq(listings.createdAt, from), gt(listings.id, lastSentId)),
+        ),
         lte(listings.createdAt, cutoff),
         // Posted while digests were paused. The bounds are exclusive: a listing
         // created in the very millisecond of a pause or resume is sent.
@@ -64,15 +69,21 @@ export function prepareDigestListings(server: ServerRow, cutoff: number = now())
 }
 
 /**
- * Move the server's digest watermark forward to `timestamp` after a successful
- * delivery, never back: when two runs overlap, the one that selected less must
- * not undo the other's progress.
+ * Move the server's digest watermark forward to `timestamp`, and the newest
+ * listing sent to `listingId`, after a successful delivery, never back: when
+ * two runs overlap, the one that selected less must not undo the other's
+ * progress.
  */
-export function advanceServerWatermark(serverId: string, timestamp: number): void {
+export function advanceServerWatermark(
+  serverId: string,
+  timestamp: number,
+  listingId: number,
+): void {
   const db = getDb();
   db.update(servers)
     .set({
       lastDigestAt: sql`max(coalesce(${servers.lastDigestAt}, 0), ${timestamp})`,
+      lastDigestListingId: sql`max(coalesce(${servers.lastDigestListingId}, 0), ${listingId})`,
       updatedAt: now(),
     })
     .where(eq(servers.id, serverId))
@@ -121,6 +132,7 @@ export function upsertServerConfig(partial: {
       digestCron: partial.digestCron ?? DEFAULT_DIGEST_CRON,
       digestTimezone: partial.digestTimezone ?? DEFAULT_DIGEST_TIMEZONE,
       lastDigestAt: null,
+      lastDigestListingId: null,
       digestPausedAt: null,
       digestResumedAt: null,
       enabledGames: JSON.stringify(partial.enabledGames ?? ['mtg']),

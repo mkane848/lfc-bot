@@ -10,6 +10,12 @@ export const servers = sqliteTable('servers', {
   digestTimezone: text('digest_timezone').notNull().default('UTC'),
   lastDigestAt: integer('last_digest_at'),
   /**
+   * The newest listing sent in a digest. Listing ids only go up, so of the
+   * listings created in `lastDigestAt`'s own millisecond, those up to this one
+   * were sent and the rest were not. Null until a digest is sent.
+   */
+  lastDigestListingId: integer('last_digest_listing_id'),
+  /**
    * The last time digests were paused and resumed. While both are set, a digest
    * skips listings created between them: they were posted while digests were
    * off. Listings from before the pause that were never sent still go out.

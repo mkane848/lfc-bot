@@ -91,15 +91,41 @@ describe('digest state', () => {
   it('only moves the watermark forward', () => {
     // Two overlapping digests can finish in either order.
     getDb().insert(servers).values(serverRow).run();
-    advanceServerWatermark('300', 2000);
-    advanceServerWatermark('300', 1000);
+    advanceServerWatermark('300', 2000, 8);
+    advanceServerWatermark('300', 1000, 5);
     expect(getServerConfig('300')!.lastDigestAt).toBe(2000);
+    expect(getServerConfig('300')!.lastDigestListingId).toBe(8);
   });
 
   it('advances a watermark that was never set', () => {
     getDb().insert(servers).values(serverRow).run();
-    advanceServerWatermark('300', 1000);
+    advanceServerWatermark('300', 1000, 5);
     expect(getServerConfig('300')!.lastDigestAt).toBe(1000);
+    expect(getServerConfig('300')!.lastDigestListingId).toBe(5);
+  });
+
+  it("splits the watermark's own millisecond by listing id", () => {
+    getDb().insert(servers).values(serverRow).run();
+    setServerWatermark('300', 1000);
+    addListing(2000, 1);
+    const sent = prepareDigestListings(getServerConfig('300')!, 2000);
+    expect(sent.map((r) => r.cardName)).toEqual(['Card 1']);
+    addListing(2000, 2); // same millisecond, after the selection
+    advanceServerWatermark('300', 2000, sent[0]!.id);
+    const next = prepareDigestListings(getServerConfig('300')!, 3000);
+    expect(next.map((r) => r.cardName)).toEqual(['Card 2']);
+  });
+
+  it('works on a database from before listing ids were recorded', () => {
+    // As it was: everything in the watermark's millisecond is sent, once more at most.
+    getDb().insert(servers).values(serverRow).run();
+    setServerWatermark('300', 1000);
+    expect(getServerConfig('300')!.lastDigestListingId).toBeNull();
+    addListing(999, 1);
+    addListing(1000, 2);
+    addListing(1001, 3);
+    const rows = prepareDigestListings(getServerConfig('300')!, 2000);
+    expect(rows.map((r) => r.cardName)).toEqual(['Card 2', 'Card 3']);
   });
 
   it('initializes the watermark when enabling an active mode for the first time', () => {

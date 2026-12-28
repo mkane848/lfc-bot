@@ -2,11 +2,12 @@
  * The digest watermark: `servers.last_digest_at` decides which listings the
  * next digest carries. A run selects active listings created in
  * `[last_digest_at, cutoff]`, where the cutoff is the time it started, awaits
- * delivery, and on success moves the watermark forward to that cutoff. Turning
- * digests off records when; turning them back on skips what was posted in
- * between, either by moving the watermark to now or, when listings from before
- * the pause are still unsent, by keeping the pause as a window that selection
- * leaves out. A scheduled run and `/admin digest` can
+ * delivery, and on success moves the watermark forward to that cutoff. Of the
+ * listings created in the watermark's own millisecond, `last_digest_listing_id`
+ * says which were sent. Turning digests off records when; turning them back on
+ * skips what was posted in between, either by moving the watermark to now or,
+ * when listings from before the pause are still unsent, by keeping the pause as
+ * a window that selection leaves out. A scheduled run and `/admin digest` can
  * start at the same time, and the second joins the run already in flight.
  *
  * The model has a clock of a few discrete ticks (one tick is one millisecond of
@@ -71,6 +72,8 @@ interface State {
   t: number;
   on: boolean;
   watermark: number | null;
+  /** `last_digest_listing_id`. A listing's id here is its index plus one. */
+  lastSentId: number;
   /** Game `a` is always enabled; `b` can be switched off and on. */
   bEnabled: boolean;
   listings: Listing[];
@@ -91,11 +94,20 @@ interface Options {
   sameMillisecond: boolean;
 }
 
+/** Whether selection has moved past the listing at `i`, so no later run picks it. */
+function isPassed(s: State, i: number): boolean {
+  const { created } = s.listings[i]!;
+  return (
+    s.watermark !== null &&
+    (s.watermark > created || (s.watermark === created && i + 1 <= s.lastSentId))
+  );
+}
+
 export function digestMachine(options: Options): Machine<State, Event> {
   const selectable = (s: State) =>
     s.listings.flatMap((l, i) =>
       (l.game === 'a' || s.bEnabled) &&
-      l.created >= (s.watermark ?? 0) &&
+      !isPassed(s, i) &&
       l.created <= s.t &&
       !(
         s.pausedAt !== null &&
@@ -114,6 +126,7 @@ export function digestMachine(options: Options): Machine<State, Event> {
       t: 0,
       on: false,
       watermark: null,
+      lastSentId: 0,
       bEnabled: true,
       listings: [],
       pausedAt: null,
@@ -180,10 +193,11 @@ export function digestMachine(options: Options): Machine<State, Event> {
       if ('ok' in event) {
         const finished = s.runs[event.ok];
         if (!finished) return null;
-        // `advanceServerWatermark`: forward to the run's cutoff, never back.
+        // `advanceServerWatermark`: forward to the run's cutoff and newest listing, never back.
         return after({
           ...s,
           watermark: Math.max(s.watermark ?? 0, finished.cutoff),
+          lastSentId: Math.max(s.lastSentId, ...finished.selected.map((i) => i + 1)),
           listings: s.listings.map((l, i) =>
             finished.selected.includes(i) ? { ...l, sent: l.sent + 1 } : l,
           ),
@@ -196,31 +210,15 @@ export function digestMachine(options: Options): Machine<State, Event> {
     invariants: {
       // A listing posted while digests were on is never skipped by the watermark.
       noListingLost: (s) =>
-        s.listings.every(
-          (l) =>
-            !(
-              l.owed &&
-              l.game === 'a' &&
-              l.sent === 0 &&
-              s.watermark !== null &&
-              s.watermark > l.created
-            ),
-        ),
+        s.listings.every((l, i) => !(l.owed && l.game === 'a' && l.sent === 0 && isPassed(s, i))),
       // Turning digests back on does not send what was posted while they were off.
       noBacklogFlood: (s) => s.listings.every((l) => l.owed || l.sent === 0),
       noDuplicate: (s) => s.listings.every((l) => l.sent <= 1),
       // `prepareDigestListings`: disabled-game listings "appear again if the game is re-enabled".
       disabledGameListingsReturn: (s) =>
         s.listings.every(
-          (l) =>
-            !(
-              l.postedWhileDisabled &&
-              l.owed &&
-              s.bEnabled &&
-              l.sent === 0 &&
-              s.watermark !== null &&
-              s.watermark > l.created
-            ),
+          (l, i) =>
+            !(l.postedWhileDisabled && l.owed && s.bEnabled && l.sent === 0 && isPassed(s, i)),
         ),
     },
   };
@@ -243,10 +241,7 @@ describe('digest model', () => {
     expect(violationOf(result, 'noBacklogFlood'), trace('noBacklogFlood')).toBeUndefined();
   });
 
-  it.fails('no listing is sent twice', () => {
-    // Still open, by design: the watermark is inclusive, so a listing created in
-    // the very millisecond a run selects is sent by that run and the next. A
-    // duplicate is preferred to a listing that is never sent.
+  it('no listing is sent twice', () => {
     expect(violationOf(result, 'noDuplicate'), trace('noDuplicate')).toBeUndefined();
   });
 
@@ -256,7 +251,7 @@ describe('digest model', () => {
   });
 
   it('with no shared milliseconds, no listing is sent twice', () => {
-    // Rules out the watermark tie above, so this covers overlapping runs.
+    // A longer clock than the search above, for runs that overlap over time.
     const distinct = explore(
       digestMachine({ maxTicks: 6, maxListings: 2, sameMillisecond: false }),
       8,
@@ -267,12 +262,10 @@ describe('digest model', () => {
 
   it('reports the shortest counterexamples', () => {
     expect({
-      noDuplicate: trace('noDuplicate'),
       disabledGameListingsReturn: trace('disabledGameListingsReturn'),
     }).toMatchInlineSnapshot(`
       {
-        "disabledGameListingsReturn": "modeOn → toggleB → post(a) → post(b) → tick → start → toggleB → ok(0)",
-        "noDuplicate": "modeOn → post(a) → start → ok(0) → start → ok(0)",
+        "disabledGameListingsReturn": "modeOn → toggleB → post(b) → post(a) → start → toggleB → ok(0)",
       }
     `);
   });
@@ -408,6 +401,8 @@ describe('digest model conforms to the real code', () => {
           t: Date.now() - base,
           on: server.digestMode !== 'disabled',
           watermark: server.lastDigestAt === null ? null : server.lastDigestAt - base,
+          lastSentId:
+            server.lastDigestListingId === null ? 0 : ids.indexOf(server.lastDigestListingId) + 1,
           bEnabled: server.enabledGames.includes(FAKE_GAME_ID),
           sent: ids.map((_, i) => counts[i]),
           runs: runs.map(({ pending }) =>
@@ -418,6 +413,7 @@ describe('digest model conforms to the real code', () => {
           t: model.t,
           on: model.on,
           watermark: model.watermark,
+          lastSentId: model.lastSentId,
           bEnabled: model.bEnabled,
           sent: model.listings.map((l) => l.sent),
           runs: model.runs.map((r) => r.selected),
