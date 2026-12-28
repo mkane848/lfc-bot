@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getListingById } from '../../src/services/listings.js';
 import {
+  countSearchResults,
   createListing,
   fulfillListing,
   softDeleteListing,
@@ -33,6 +34,8 @@ interface State {
   status: Status;
   /** The clock is past the listing's `expiresAt`. */
   pastExpiry: boolean;
+  /** `/search` returns the listing. */
+  visible: boolean;
   /** How many edits were written. */
   edits: number;
   // Ghost variables: history the invariants need, not part of the real row.
@@ -42,13 +45,23 @@ interface State {
   editsAtClose: number | null;
 }
 
-/** What the code does: every transition is an `UPDATE ... WHERE id = ? AND status = 'active'`. */
+/**
+ * What the code does: every transition is an `UPDATE ... WHERE id = ? AND status = 'active'`,
+ * and `searchConditions` selects `status = 'active' AND expires_at > now`.
+ */
 export const listingMachine: Machine<State, Event> = {
-  init: { status: 'none', pastExpiry: false, edits: 0, closedAs: null, editsAtClose: null },
+  init: {
+    status: 'none',
+    pastExpiry: false,
+    visible: false,
+    edits: 0,
+    closedAs: null,
+    editsAtClose: null,
+  },
   events: () => ['post', 'pastExpiry', 'sweep', 'fulfill', 'delete', 'edit'],
   step(s, event) {
     if (event === 'post') {
-      return s.status === 'none' ? { ...s, status: 'active' } : null;
+      return s.status === 'none' ? { ...s, status: 'active', visible: true } : null;
     }
     if (s.status === 'none') {
       return null;
@@ -56,12 +69,13 @@ export const listingMachine: Machine<State, Event> = {
     const close = (status: Status): State => ({
       ...s,
       status,
+      visible: false,
       closedAs: s.closedAs ?? status,
       editsAtClose: s.editsAtClose ?? s.edits,
     });
     switch (event) {
       case 'pastExpiry':
-        return s.pastExpiry ? null : { ...s, pastExpiry: true };
+        return s.pastExpiry ? null : { ...s, pastExpiry: true, visible: false };
       case 'sweep':
         // `expireListings`: WHERE status = 'active' AND expires_at <= now.
         return s.status === 'active' && s.pastExpiry ? close('expired') : s;
@@ -78,8 +92,8 @@ export const listingMachine: Machine<State, Event> = {
   invariants: {
     closedIsTerminal: (s) => s.closedAs === null || s.status === s.closedAs,
     noEditAfterClose: (s) => s.editsAtClose === null || s.edits === s.editsAtClose,
-    // Search and digests filter on `status`, so an active row is visible.
-    activeMeansUnexpired: (s) => !(s.status === 'active' && s.pastExpiry),
+    // The row can stay `active` until the hourly sweep, but it is no longer shown.
+    visibleMeansUnexpired: (s) => !(s.visible && s.pastExpiry),
   },
   // Two edits look the same as one to every invariant; cap them so the search stays finite.
   key: (s) =>
@@ -103,14 +117,9 @@ describe('listing model', () => {
     expect(violation, violation && formatTrace(violation.trace)).toBeUndefined();
   });
 
-  it.fails('an active listing is never past its expiry', () => {
-    // post → pastExpiry: visible in search until the next hourly sweep.
-    const violation = violationOf(result, 'activeMeansUnexpired');
+  it('a listing past its expiry is never visible', () => {
+    const violation = violationOf(result, 'visibleMeansUnexpired');
     expect(violation, violation && formatTrace(violation.trace)).toBeUndefined();
-  });
-
-  it('reports the shortest counterexamples', () => {
-    expect(violationOf(result, 'activeMeansUnexpired')?.trace).toEqual(['post', 'pastExpiry']);
   });
 });
 
@@ -170,11 +179,13 @@ describe('listing model conforms to the real code', () => {
         const actual = {
           status: row?.status ?? 'none',
           pastExpiry: row ? Date.now() >= row.expiresAt : model.pastExpiry,
+          visible: countSearchResults('guild-1', 'black lotus', undefined, undefined) === 1,
           edits: Number(row?.notes ?? 0),
         };
         expect(actual, formatTrace(trace.slice(0, index + 1))).toEqual({
           status: model.status,
           pastExpiry: model.pastExpiry,
+          visible: model.visible,
           edits: model.edits,
         });
       });

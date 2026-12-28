@@ -66,7 +66,7 @@ function seedListing(overrides: Partial<NewListingRow> = {}): number {
     quantity: 1,
     notes: null,
     status: 'active',
-    expiresAt: Date.now() + 1000,
+    expiresAt: Date.now() + 30 * 24 * 3600 * 1000,
     createdAt: Date.now(),
     updatedAt: Date.now(),
     ...overrides,

@@ -65,7 +65,7 @@ describe('digest state', () => {
     addListing(500, 1); // before watermark
     addListing(1500, 2); // after watermark
     const config = getServerConfig('300')!;
-    const rows = prepareDigestListings(config);
+    const rows = prepareDigestListings(config, 2000);
     expect(rows.map((r) => r.cardName)).toEqual(['Card 2']);
   });
 
@@ -76,6 +76,16 @@ describe('digest state', () => {
     addListing(2500, 2);
     const rows = prepareDigestListings(getServerConfig('300')!, 2000);
     expect(rows.map((r) => r.cardName)).toEqual(['Card 1']);
+  });
+
+  it('leaves out a listing that expired before the hourly sweep marked it', () => {
+    getDb().insert(servers).values(serverRow).run();
+    setServerWatermark('300', 1000);
+    addListing(1500, 1);
+    const expiresAt = 1500 + 30 * 24 * 3600 * 1000;
+    const config = getServerConfig('300')!;
+    expect(prepareDigestListings(config, expiresAt - 1)).toHaveLength(1);
+    expect(prepareDigestListings(config, expiresAt)).toHaveLength(0);
   });
 
   it('only moves the watermark forward', () => {

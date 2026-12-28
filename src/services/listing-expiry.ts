@@ -6,8 +6,9 @@ const now = () => Date.now();
 
 /**
  * Mark any active listings past their expiry as expired. Called on a schedule
- * and opportunistically on startup. Expired listings remain in the database but
- * are excluded from search and digests by the `active` status filter.
+ * and opportunistically on startup. Expired listings remain in the database.
+ * Search, digests and `/mylistings` also check `expires_at` themselves, so a
+ * listing leaves them as soon as it expires, not when this next runs.
  */
 export function expireListings(serverId?: string): number {
   const db = getDb();
