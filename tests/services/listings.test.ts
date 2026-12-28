@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDb } from '../../src/db/index.js';
 import { listings, servers, type NewServerRow } from '../../src/db/schema.js';
 import {
@@ -7,6 +7,7 @@ import {
   createListing,
   createListingsBatch,
   fulfillListing,
+  myListings,
   searchListings,
   softDeleteListing,
   updateListing,
@@ -361,6 +362,29 @@ describe('activeListingsForUser', () => {
       })),
     );
     expect(activeListingsForUser('200', 'u1', 2)).toHaveLength(2);
+  });
+});
+
+describe('a listing past its expiry that the hourly sweep has not marked yet', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("leaves search and the owner's lists the moment it expires", () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    seedServer();
+    const { listing } = createListing({ ...baseInput(), intent: 'have', accepts: 'cash' });
+    const shown = () => [
+      searchListings('200', 'black lotus', undefined, undefined, 1).length,
+      countSearchResults('200', 'black lotus', undefined, undefined),
+      myListings('200', 'u1', 1).length,
+      activeListingsForUser('200', 'u1').length,
+    ];
+
+    vi.setSystemTime(listing.expiresAt - 1);
+    expect(shown()).toEqual([1, 1, 1, 1]);
+    vi.setSystemTime(listing.expiresAt);
+    expect(shown()).toEqual([0, 0, 0, 0]);
   });
 });
 

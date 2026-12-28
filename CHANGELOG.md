@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- An expired listing stayed in `/search`, `/mylistings` and digests for up to
+  an hour, until the hourly cleanup marked it. It now drops out as soon as its
+  30 days are up.
+
 ### Security
 
 - Updated `ws`, which discord.js uses for the Discord gateway connection, from

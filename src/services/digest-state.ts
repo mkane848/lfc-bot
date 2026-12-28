@@ -41,6 +41,9 @@ export function prepareDigestListings(server: ServerRow, cutoff: number = now())
       and(
         eq(listings.serverId, server.id),
         eq(listings.status, 'active'),
+        // Expired by the time this run started, though the hourly sweep may not
+        // have marked it yet.
+        gt(listings.expiresAt, cutoff),
         inArray(listings.game, enabledGameIdsFromConfig(server.enabledGames)),
         gte(listings.createdAt, from),
         lte(listings.createdAt, cutoff),

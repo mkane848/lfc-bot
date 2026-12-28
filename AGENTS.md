@@ -164,7 +164,8 @@ behavior changes; do not weaken assertions to make a change pass.
 ## Behavior Notes
 
 - Active listings expire 30 days after creation and are excluded from search
-  and digests but retained with an `expired` status.
+  and digests but retained with an `expired` status. The hourly sweep sets that
+  status, so a query that shows active listings must also check `expires_at`.
 - Digest deduplication is driven solely by `servers.last_digest_at`; the
   watermark advances only after at least one configured delivery succeeds.
 - Scryfall requests go through the rate-limited queue in

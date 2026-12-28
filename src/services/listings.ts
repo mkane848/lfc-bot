@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray, or, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, gte, inArray, or, sql } from 'drizzle-orm';
 import { getDb } from '../db/index.js';
 import { listings, type ListingRow, type NewListingRow } from '../db/schema.js';
 import {
@@ -191,6 +191,8 @@ function searchConditions(
   const conditions = [
     eq(listings.serverId, serverId),
     eq(listings.status, 'active'),
+    // The hourly sweep marks a listing expired up to an hour late; hide it now.
+    gt(listings.expiresAt, now()),
     eq(listings.cardNameNormalized, cardNameNormalized),
   ];
   if (games) {
@@ -226,6 +228,7 @@ export function myListings(serverId: string, userId: string, page: number): List
         eq(listings.serverId, serverId),
         eq(listings.userId, userId),
         eq(listings.status, 'active'),
+        gt(listings.expiresAt, now()),
       ),
     )
     .orderBy(desc(listings.createdAt))
@@ -249,6 +252,7 @@ export function activeListingsForUser(serverId: string, userId: string, limit = 
         eq(listings.serverId, serverId),
         eq(listings.userId, userId),
         eq(listings.status, 'active'),
+        gt(listings.expiresAt, now()),
       ),
     )
     .orderBy(desc(listings.createdAt))
