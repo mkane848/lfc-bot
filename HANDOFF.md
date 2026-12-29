@@ -62,6 +62,7 @@ Source of truth: `src/db/schema.ts`. All timestamps are Unix milliseconds.
 | `digest_cron` | TEXT, default `0 9 * * *` | Five-field cron expression |
 | `digest_timezone` | TEXT, default `UTC` | IANA timezone name |
 | `last_digest_at` | INTEGER, nullable | Watermark used to select new listings |
+| `last_digest_listing_id` | INTEGER, nullable | Newest listing sent in a digest; separates sent from unsent listings created in the watermark's own millisecond |
 | `enabled_games` | TEXT, default `["mtg"]` | JSON array of game ids, in the order they were enabled; the first is the game a command uses when the member names none. Managed with `/admin games`; read through `enabledGameIds` in `src/games/server.ts` |
 | `removed_at` | INTEGER, nullable | Set when the bot is removed from the guild; row is purged after 30 days |
 | `created_at` / `updated_at` | INTEGER | |

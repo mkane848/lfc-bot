@@ -1,0 +1,1 @@
+ALTER TABLE `servers` ADD `last_digest_listing_id` integer;
