@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `/admin schedule` now accepts `every weekday at <time>` (case-insensitive) for
+  a Monday–Friday digest schedule.
+
 ### Fixed
 
 - A listing posted in the exact millisecond a digest was put together could be

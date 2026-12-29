@@ -46,6 +46,24 @@ describe('parseScheduleTime: weekly phrases', () => {
   });
 });
 
+describe('parseScheduleTime: weekday phrases', () => {
+  it('parses "every weekday at 9am"', () => {
+    expect(expectCron(parseScheduleTime('every weekday at 9am'))).toBe('0 9 * * 1-5');
+  });
+
+  it('parses "every weekday at 5:30pm"', () => {
+    expect(expectCron(parseScheduleTime('every weekday at 5:30pm'))).toBe('30 17 * * 1-5');
+  });
+
+  it('is case-insensitive', () => {
+    expect(expectCron(parseScheduleTime('EVERY WEEKDAY AT 9AM'))).toBe('0 9 * * 1-5');
+  });
+
+  it('is case-insensitive mixed', () => {
+    expect(expectCron(parseScheduleTime('Every WeekDay At 3:45Pm'))).toBe('45 15 * * 1-5');
+  });
+});
+
 describe('parseScheduleTime: invalid input', () => {
   it('rejects unrecognized phrasing', () => {
     const result = parseScheduleTime('sometime soon');
@@ -64,6 +82,11 @@ describe('parseScheduleTime: invalid input', () => {
 
   it('rejects an out-of-range 24-hour value', () => {
     const result = parseScheduleTime('every day at 25:00');
+    expect('error' in result).toBe(true);
+  });
+
+  it('rejects "every weekday at 25:00"', () => {
+    const result = parseScheduleTime('every weekday at 25:00');
     expect('error' in result).toBe(true);
   });
 
