@@ -77,7 +77,7 @@ Source of truth: `src/db/schema.ts`. All timestamps are Unix milliseconds.
 | `username` | TEXT | Display name at time of posting |
 | `intent` | TEXT, not null | `have` or `want` |
 | `accepts` | TEXT, not null | `cash`, `trade`, or `both` — what the poster will take in return |
-| `game` | TEXT, default `mtg` | Id of a registered game (`src/games/`). A listing of a game the server has since disabled is kept but hidden from search and digests |
+| `game` | TEXT, default `mtg` | Id of a registered game (`src/games/`). A listing of a game the server has since disabled is kept but hidden from search and digests (see [Digest System](#digest-system) for what happens when the game is enabled again) |
 | `language` | TEXT, not null, default `en` | `en`, `ja`, `de`, `fr`, `it`, `es`, `pt`, `ko`, `zh-cn`, `zh-tw` or `ru` (`LISTING_LANGUAGES`). Fixed when the listing is posted |
 | `card_name` | TEXT | Canonical name from Scryfall, or raw input on resolution failure |
 | `card_name_normalized` | TEXT | Search key (see Search Logic) |
@@ -306,7 +306,7 @@ Every invocation is written to `admin_audit_log`.
 | `/admin mode` | `mode`* | `disabled`, `channel`, `dm`, or `both`. |
 | `/admin remove` | `listing_id`* | Moderator removal of any listing in the guild (no ownership check, only same-server). |
 | `/admin history` | — | Shows the 10 most recent admin actions for the guild. |
-| `/admin games` | `game`* (a registered game), `enabled`* (boolean) | Enables or disables a game for the server. A disabled game's listings are kept but hidden from search and digests, and the last enabled game can't be disabled. |
+| `/admin games` | `game`* (a registered game), `enabled`* (boolean) | Enables or disables a game for the server. A disabled game's listings are kept but hidden from search and digests. Enabling it again returns them to search, but not to digests that already skipped them. The last enabled game can't be disabled. |
 
 Any change to `schedule`, `timezone`, or a `mode` transition into an active
 mode re-creates that server's cron job (`refreshServerDigest`); `mode:
@@ -385,6 +385,7 @@ Services: `src/services/digest.ts`, `src/services/digest-state.ts`, `src/service
 
 - One `node-cron` job per server with a non-`disabled` `digest_mode`, held in an in-memory map. Scheduled for all eligible servers on startup, rebuilt on any relevant `/admin` change.
 - **Watermark-based selection**: each run collects active listings with `created_at` between `servers.last_digest_at` (or 0) and now, oldest first. The watermark only advances after at least one configured destination succeeds; on total failure the listings are left un-watermarked so the same content retries next run, and a critical alert fires (if `DISCORD_ALERT_WEBHOOK_URL` is set).
+- **Disabled games**: a run leaves out listings of games the server has disabled, but still moves the watermark past them when it sends another game's. Once the game is enabled again they are back in search, but no later digest sends them. If no digest went out while the game was off, they are still sent. Members can't post for a disabled game, so this only affects listings posted before the switch-off and not yet sent.
 - On the disabled→active mode transition, the watermark is initialized to "now" so the first digest doesn't flood with historical listings.
 - Delivery: `channel` (post to `admin_channel_id`), `dm` (DM `digest_dm_user_id`), or `both`. Each delivery attempt retries transient failures within the same run (up to 3 attempts, 1s base / 8s max backoff) rather than waiting for the next scheduled tick.
 - Sections: **NEW HAVES (n)** / **NEW WANTS (n)**, grouped by `intent`, capped at 25 listings per section with an overflow note.

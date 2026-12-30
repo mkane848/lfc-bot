@@ -7,8 +7,9 @@ import { replyError, replySuccess } from '../../utils/replies.js';
 
 /**
  * Handle `/admin games`: enable or disable a game for this server. A disabled
- * game's listings are kept but hidden from search and digests until it is
- * enabled again, and the last enabled game can't be disabled.
+ * game's listings are kept but hidden from search and digests. They return to
+ * search when it is enabled again, but a listing a digest skipped meanwhile is
+ * never sent in a later one. The last enabled game can't be disabled.
  */
 export async function execute(interaction: ChatInputCommandInteraction): Promise<void> {
   const serverId = requireGuild(interaction);
@@ -52,7 +53,7 @@ export async function execute(interaction: ChatInputCommandInteraction): Promise
   if (!enabled) {
     await replySuccess(
       interaction,
-      `${game.label} disabled. Its listings are kept, but hidden from search and digests until you enable it again.`,
+      `${game.label} disabled. Its listings are kept, but hidden from search and digests. Enabling it again brings them back to search, but any that a digest skipped in the meantime won't be sent later.`,
     );
     return;
   }

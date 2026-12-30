@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `/admin games` now says what happens to a disabled game's listings when the
+  game is enabled again: they return to `/search`, but any that a digest skipped
+  in the meantime are not sent in a later one. How digests work is unchanged.
+
 ## [1.9.0] - 2026-12-29
 
 ### Added
