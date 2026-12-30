@@ -7,7 +7,9 @@
  * says which were sent. Turning digests off records when; turning them back on
  * skips what was posted in between, either by moving the watermark to now or,
  * when listings from before the pause are still unsent, by keeping the pause as
- * a window that selection leaves out. A scheduled run and `/admin digest` can
+ * a window that selection leaves out. Listings of a disabled game are left out
+ * too, and once the watermark has moved past them they are not sent even if the
+ * game is enabled again. A scheduled run and `/admin digest` can
  * start at the same time, and the second joins the run already in flight.
  *
  * The model has a clock of a few discrete ticks (one tick is one millisecond of
@@ -64,8 +66,8 @@ interface Listing {
   sent: number;
   /** Ghost: digests were on when it was posted, so a digest owes it delivery. */
   owed: boolean;
-  /** Ghost: its game was disabled when it was posted. */
-  postedWhileDisabled: boolean;
+  /** Ghost: a digest was sent without it, and moved past it, because its game was disabled. */
+  skipped: boolean;
 }
 
 interface State {
@@ -80,8 +82,11 @@ interface State {
   /** `digest_paused_at` and `digest_resumed_at`. */
   pausedAt: number | null;
   resumedAt: number | null;
-  /** Runs in flight: when each started, and the indexes of the listings it selected. */
-  runs: Array<{ cutoff: number; selected: number[] }>;
+  /**
+   * Runs in flight: when each started, the indexes of the listings it selected,
+   * and (ghost) of those it left out because their game was disabled.
+   */
+  runs: Array<{ cutoff: number; selected: number[]; leftOut: number[] }>;
 }
 
 interface Options {
@@ -104,9 +109,9 @@ function isPassed(s: State, i: number): boolean {
 }
 
 export function digestMachine(options: Options): Machine<State, Event> {
-  const selectable = (s: State) =>
+  const selectable = (s: State, game: Game) =>
     s.listings.flatMap((l, i) =>
-      (l.game === 'a' || s.bEnabled) &&
+      l.game === game &&
       !isPassed(s, i) &&
       l.created <= s.t &&
       !(
@@ -173,10 +178,12 @@ export function digestMachine(options: Options): Machine<State, Event> {
         if (!s.on) return null;
         // `runDigest`: a start while a run is in flight joins it.
         if (s.runs.length > 0) return s;
-        const selected = selectable(s);
+        const b = selectable(s, 'b');
+        const selected = [...selectable(s, 'a'), ...(s.bEnabled ? b : [])].sort((x, y) => x - y);
+        const leftOut = s.bEnabled ? [] : b;
         return selected.length === 0
           ? null
-          : after({ ...s, runs: [...s.runs, { cutoff: s.t, selected }] });
+          : after({ ...s, runs: [...s.runs, { cutoff: s.t, selected, leftOut }] });
       }
       if ('post' in event) {
         if (s.listings.length >= options.maxListings) return null;
@@ -186,7 +193,7 @@ export function digestMachine(options: Options): Machine<State, Event> {
           sent: 0,
           // Posted in the very millisecond digests were paused, it is still sent.
           owed: s.on || s.pausedAt === s.t,
-          postedWhileDisabled: event.post === 'b' && !s.bEnabled,
+          skipped: false,
         };
         return after({ ...s, listings: [...s.listings, listing] });
       }
@@ -194,32 +201,34 @@ export function digestMachine(options: Options): Machine<State, Event> {
         const finished = s.runs[event.ok];
         if (!finished) return null;
         // `advanceServerWatermark`: forward to the run's cutoff and newest listing, never back.
-        return after({
+        const moved: State = {
           ...s,
           watermark: Math.max(s.watermark ?? 0, finished.cutoff),
           lastSentId: Math.max(s.lastSentId, ...finished.selected.map((i) => i + 1)),
-          listings: s.listings.map((l, i) =>
-            finished.selected.includes(i) ? { ...l, sent: l.sent + 1 } : l,
-          ),
           runs: s.runs.filter((_, i) => i !== event.ok),
+        };
+        return after({
+          ...moved,
+          listings: s.listings.map((l, i) => ({
+            ...l,
+            sent: l.sent + (finished.selected.includes(i) ? 1 : 0),
+            skipped: l.skipped || (finished.leftOut.includes(i) && isPassed(moved, i)),
+          })),
         });
       }
       if (!s.runs[event.fail]) return null;
       return { ...s, runs: s.runs.filter((_, i) => i !== event.fail) };
     },
     invariants: {
-      // A listing posted while digests were on is never skipped by the watermark.
+      // A listing posted while digests were on is only ever passed by the watermark
+      // unsent when a digest skipped it because its game was disabled.
       noListingLost: (s) =>
-        s.listings.every((l, i) => !(l.owed && l.game === 'a' && l.sent === 0 && isPassed(s, i))),
+        s.listings.every((l, i) => !(l.owed && !l.skipped && l.sent === 0 && isPassed(s, i))),
       // Turning digests back on does not send what was posted while they were off.
       noBacklogFlood: (s) => s.listings.every((l) => l.owed || l.sent === 0),
       noDuplicate: (s) => s.listings.every((l) => l.sent <= 1),
-      // `prepareDigestListings`: disabled-game listings "appear again if the game is re-enabled".
-      disabledGameListingsReturn: (s) =>
-        s.listings.every(
-          (l, i) =>
-            !(l.postedWhileDisabled && l.owed && s.bEnabled && l.sent === 0 && isPassed(s, i)),
-        ),
+      // Intended (#169): enabling the game again returns a skipped listing to search only.
+      skippedListingsStayOut: (s) => s.listings.every((l) => !(l.skipped && l.sent > 0)),
     },
   };
 }
@@ -245,9 +254,9 @@ describe('digest model', () => {
     expect(violationOf(result, 'noDuplicate'), trace('noDuplicate')).toBeUndefined();
   });
 
-  it.fails("a disabled game's listings come back when it is enabled again", () => {
-    const violation = violationOf(result, 'disabledGameListingsReturn');
-    expect(violation, trace('disabledGameListingsReturn')).toBeUndefined();
+  it('a listing skipped while its game was disabled is not sent once it is enabled again', () => {
+    const violation = violationOf(result, 'skippedListingsStayOut');
+    expect(violation, trace('skippedListingsStayOut')).toBeUndefined();
   });
 
   it('with no shared milliseconds, no listing is sent twice', () => {
@@ -258,16 +267,6 @@ describe('digest model', () => {
     );
     const violation = violationOf(distinct, 'noDuplicate');
     expect(violation, violation && formatTrace(violation.trace)).toBeUndefined();
-  });
-
-  it('reports the shortest counterexamples', () => {
-    expect({
-      disabledGameListingsReturn: trace('disabledGameListingsReturn'),
-    }).toMatchInlineSnapshot(`
-      {
-        "disabledGameListingsReturn": "modeOn → toggleB → post(b) → post(a) → start → toggleB → ok(0)",
-      }
-    `);
   });
 });
 

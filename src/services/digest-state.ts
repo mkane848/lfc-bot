@@ -28,8 +28,11 @@ export function listScheduledServers(): ServerRow[] {
  * Select the active listings that belong in a digest for this server using the
  * `last_digest_at` watermark. On the very first digest the watermark is the
  * value set when digest config completed, so only listings created afterward
- * are included. Listings of a game the server has since disabled are left out;
- * they are kept, and appear again if the game is re-enabled.
+ * are included. Listings of a game the server has since disabled are left out.
+ * They are kept, and return to search if the game is re-enabled, but a digest
+ * sent in the meantime moves the watermark past them, so no later digest sends
+ * them. That is intended: they are only still sent if no digest went out while
+ * the game was off.
  */
 export function prepareDigestListings(server: ServerRow, cutoff: number = now()): ListingRow[] {
   const db = getDb();

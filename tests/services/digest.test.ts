@@ -392,6 +392,30 @@ describe('runDigest across games', () => {
     expect(text).toContain('Fake Card — NM — FKG');
   });
 
+  it('never sends a listing that a digest skipped while its game was disabled', async () => {
+    getDb().insert(servers).values(serverRow).run();
+    // Posted first, so its id is behind the last one sent even within one millisecond.
+    addListing({ game: FAKE_GAME_ID, cardName: 'Fake Card', cardNameNormalized: 'fake card' });
+    addListing({ cardName: 'Magic Card', cardNameNormalized: 'magic card' });
+    const first = await digestText();
+    expect(first).toContain('Magic Card');
+    expect(first).not.toContain('Fake Card');
+
+    enableGames('500', ['mtg', FAKE_GAME_ID]);
+
+    expect(await digestText()).toBe('');
+  });
+
+  it('still sends them if no digest went out while the game was disabled', async () => {
+    getDb().insert(servers).values(serverRow).run();
+    addListing({ game: FAKE_GAME_ID, cardName: 'Fake Card', cardNameNormalized: 'fake card' });
+    expect(await digestText()).toBe('');
+
+    enableGames('500', ['mtg', FAKE_GAME_ID]);
+
+    expect(await digestText()).toContain('Fake Card');
+  });
+
   it('does not tag the game on a server that only has one', async () => {
     getDb().insert(servers).values(serverRow).run();
     addListing();

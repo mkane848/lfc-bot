@@ -49,7 +49,7 @@ describe('/admin games', () => {
     enableGames('guild-1', ['mtg', FAKE_GAME_ID]);
     const i = await run('mtg', false);
     expect(replied(i)).toMatch(
-      /Magic: The Gathering disabled.*kept.*hidden from search and digests/,
+      /Magic: The Gathering disabled.*kept.*hidden from search and digests.*back to search.*a digest skipped in the meantime won't be sent later/,
     );
     expect(storedGames('guild-1')).toEqual([FAKE_GAME_ID]);
   });

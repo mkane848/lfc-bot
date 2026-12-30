@@ -244,8 +244,10 @@ behavior changes; do not weaken assertions to make a change pass.
   autocomplete whose values are all tagged; with one game the values and labels
   are untagged and identical to what they were before games existed. A disabled
   game's listings are kept but hidden from search and digests (a listing's own
-  game decides its link label and fallback link), and the last enabled game
-  can't be disabled. The `game` option isn't added to a command until a second
+  game decides its link label and fallback link). Enabling the game again
+  returns them to search, but not to digests: any a digest skipped meanwhile
+  are behind the watermark and are never sent, on purpose. The last enabled
+  game can't be disabled. The `game` option isn't added to a command until a second
   game is registered, and a finish no registered game has (reverse holo) isn't
   offered. To add a game, build a `GameDefinition` and call `registerGame`; in
   a test, register a fake one with `tests/helpers/games.ts`.
