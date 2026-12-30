@@ -1,10 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { autocompleteCards, autocompleteSets, resolveCard } from '../../src/services/scryfall.js';
+import * as scryfall from '../../src/services/scryfall.js';
 import { setupTestDb } from '../helpers/db.js';
+
+vi.mock('../../src/utils/logger.js', () => ({ getLogger: () => ({ warn: vi.fn() }) }));
 
 setupTestDb();
 
+/** Run the request queue's waits on the fake clock, so no test sleeps for real. */
+function settled<Args extends unknown[], T>(fn: (...args: Args) => Promise<T>) {
+  return async (...args: Args): Promise<T> => {
+    const result = fn(...args);
+    await vi.runAllTimersAsync();
+    return result;
+  };
+}
+const autocompleteCards = settled(scryfall.autocompleteCards);
+const autocompleteSets = settled(scryfall.autocompleteSets);
+const resolveCard = settled(scryfall.resolveCard);
+
+// The queues keep their state between tests, so each test starts on a later
+// clock, past any spacing or lockout the one before it left behind.
+let clock = Date.now();
+
 beforeEach(() => {
+  clock += 10 * 60 * 1000;
+  vi.useFakeTimers({ now: clock });
   // `resolveCard` also calls the Manapool lookup, which makes a real extra
   // fetch whenever MANAPOOL_API_KEY is set. Without this, fetch-call-count
   // assertions below pass on CI (no key) and fail on any contributor machine
@@ -15,6 +35,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -447,5 +468,129 @@ describe('scryfall service', () => {
     const resolved = await resolveCard('Black Lotus');
     expect(resolved.resolved).toBe(true);
     expect(resolved.cardImageUrl).toBeNull();
+  });
+});
+
+// Scryfall allows 2 lookups and 10 other requests per second, and answers a 429
+// with a 30-second lockout: https://scryfall.com/docs/api/rate-limits
+describe('scryfall request limits', () => {
+  const bolt = {
+    id: 'bolt-id',
+    name: 'Lightning Bolt',
+    set: 'mh3',
+    collector_number: '128',
+    games: ['paper'],
+  };
+
+  /** Stub fetch with one answer per call (the last repeats), recording when each was sent. */
+  function recordRequests(...answers: unknown[]) {
+    const requests: { path: string; at: number }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        requests.push({ path: new URL(url).pathname, at: Date.now() });
+        return Promise.resolve(answers[Math.min(requests.length, answers.length) - 1]);
+      }),
+    );
+    return requests;
+  }
+
+  const found = jsonResponse({ data: [bolt] });
+  const notFound = { ok: false, status: 404 };
+  const limited = { ok: false, status: 429 };
+
+  it('keeps card lookups at least 500 ms apart, the fuzzy fallback included', async () => {
+    const requests = recordRequests(notFound);
+
+    const lookups = Promise.all([
+      scryfall.resolveCard('No Such Card'),
+      scryfall.resolveCard('No Such Card Either'),
+    ]);
+    await vi.runAllTimersAsync();
+    await lookups;
+
+    expect(requests.map((request) => request.path).sort()).toEqual([
+      '/cards/named',
+      '/cards/named',
+      '/cards/search',
+      '/cards/search',
+    ]);
+    requests.slice(1).forEach((request, index) => {
+      expect(request.at - (requests[index]?.at ?? 0)).toBeGreaterThanOrEqual(500);
+    });
+  });
+
+  it('spaces the retry of a failed lookup like any other request', async () => {
+    const requests = recordRequests({ ok: false, status: 503 }, found);
+
+    await expect(resolveCard('Lightning Bolt')).resolves.toMatchObject({ resolved: true });
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.at - requests[0]!.at).toBeGreaterThanOrEqual(500);
+  });
+
+  it('answers autocomplete without waiting behind a queue of lookups', async () => {
+    const requests = recordRequests(found);
+    const lookups = Promise.all(
+      ['A', 'B', 'C', 'D'].map((name) => scryfall.resolveCard(`Card ${name}`)),
+    );
+    const suggestions = scryfall.autocompleteCards('bolt', Date.now() + 2500);
+
+    await vi.advanceTimersByTimeAsync(100);
+    expect(requests.map((request) => request.path)).toContain('/cards/autocomplete');
+
+    await vi.runAllTimersAsync();
+    await Promise.all([lookups, suggestions]);
+  });
+
+  it('waits out the 30-second lockout after a 429, then finishes the lookup', async () => {
+    const requests = recordRequests(limited, found);
+
+    await expect(resolveCard('Lightning Bolt')).resolves.toMatchObject({
+      resolved: true,
+      cardName: 'Lightning Bolt',
+    });
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.at - requests[0]!.at).toBeGreaterThanOrEqual(30_000);
+  });
+
+  it('stops after a second 429 and does not remember the card as unknown', async () => {
+    const requests = recordRequests(limited, limited, found);
+
+    await expect(resolveCard('Lightning Bolt')).resolves.toMatchObject({ resolved: false });
+    // No fuzzy fallback: it would only be a third request against the limit.
+    expect(requests).toHaveLength(2);
+
+    await expect(resolveCard('Lightning Bolt')).resolves.toMatchObject({ resolved: true });
+    expect(requests[2]!.at - requests[1]!.at).toBeGreaterThanOrEqual(30_000);
+  });
+
+  it('sends no autocomplete request during a lockout, and none of them wait', async () => {
+    const requests = recordRequests(limited, jsonResponse({ data: ['Lightning Bolt'] }));
+
+    await expect(autocompleteCards('bol')).resolves.toEqual([]);
+    const during = Date.now();
+    await expect(autocompleteCards('bolt')).resolves.toEqual([]);
+    expect(Date.now() - during).toBeLessThan(1000);
+    expect(requests).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expect(autocompleteCards('bolt')).resolves.toEqual(['Lightning Bolt']);
+  });
+
+  it('offers the last set list when the refresh is rate limited', async () => {
+    recordRequests(jsonResponse({ data: [{ code: 'lea', name: 'Limited Edition Alpha' }] }));
+    vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000);
+    await autocompleteSets('');
+
+    // A day later the list is due again, but Scryfall is limiting requests.
+    clock = Date.now() + 25 * 60 * 60 * 1000;
+    vi.setSystemTime(clock);
+    const requests = recordRequests(limited);
+    await expect(autocompleteSets('lea')).resolves.toEqual([
+      { name: 'Limited Edition Alpha (LEA)', value: 'LEA' },
+    ]);
+    expect(requests).toHaveLength(1);
   });
 });

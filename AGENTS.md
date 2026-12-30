@@ -168,9 +168,12 @@ behavior changes; do not weaken assertions to make a change pass.
   status, so a query that shows active listings must also check `expires_at`.
 - Digest deduplication is driven solely by `servers.last_digest_at`; the
   watermark advances only after at least one configured delivery succeeds.
-- Scryfall requests go through the rate-limited queue in
-  `src/services/scryfall.ts`, with a 24-hour cache in the `card_cache` table
-  keyed by name plus set/finish/variant/collector number.
+- Scryfall requests go through the two rate-limited queues in
+  `src/services/scryfall.ts` (card lookups 500 ms apart, everything else
+  100 ms) and stop for 30 seconds after a 429, as Scryfall's published limits
+  require. A new endpoint must use the queue that matches its limit. Resolved
+  cards are cached for 24 hours in the `card_cache` table, keyed by name plus
+  set/finish/variant/collector number.
 - Each listing's Manapool link is resolved once, at card-resolution time, and
   frozen onto the row (`listings.market_url`) and the card cache — it is
   not re-fetched live when rendering embeds or digests. `src/utils/manapool.ts`

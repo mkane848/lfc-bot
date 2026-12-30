@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   game is enabled again: they return to `/search`, but any that a digest skipped
   in the meantime are not sent in a later one. How digests work is unchanged.
 
+### Fixed
+
+- Card lookups now keep to Scryfall's published limits: at least half a second
+  apart, and nothing sent for 30 seconds after Scryfall says to slow down.
+  During those 30 seconds `/have`, `/want`, their multi-card versions and
+  `/edit` wait and then finish, and autocomplete shows no card suggestions.
+- A card that couldn't be looked up because of Scryfall's limit is no longer
+  remembered as unknown for a day.
+
 ## [1.9.0] - 2026-12-29
 
 ### Added
