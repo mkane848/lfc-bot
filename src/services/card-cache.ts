@@ -38,7 +38,6 @@ export function upsertCachedCard(input: {
   cardImageUrl?: string | null;
   collectorNumber?: string | null;
   manapoolUrl?: string | null;
-  manapoolPriceCents?: number | null;
   resolved: boolean;
 }): void {
   const db = getDb();
@@ -52,7 +51,6 @@ export function upsertCachedCard(input: {
     cardImageUrl: input.cardImageUrl ?? null,
     collectorNumber: input.collectorNumber ?? null,
     manapoolUrl: input.manapoolUrl ?? null,
-    manapoolPriceCents: input.manapoolPriceCents ?? null,
     resolved: input.resolved ? 1 : 0,
     resolvedAt: timestamp,
     expiresAt: timestamp + CARD_CACHE_TTL_MS,
@@ -69,7 +67,6 @@ export function upsertCachedCard(input: {
         cardImageUrl: row.cardImageUrl,
         collectorNumber: row.collectorNumber,
         manapoolUrl: row.manapoolUrl,
-        manapoolPriceCents: row.manapoolPriceCents,
         resolved: row.resolved,
         resolvedAt: row.resolvedAt,
         expiresAt: row.expiresAt,

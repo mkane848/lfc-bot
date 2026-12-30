@@ -317,7 +317,7 @@ describe('scryfall service', () => {
       collectorNumber: '128',
     });
     expect(resolved.marketUrl).toBe('https://manapool.com/card/mh3/128/lightning-bolt');
-    expect(resolved.manapoolPriceCents).toBe(199);
+    expect(JSON.stringify(resolved)).not.toMatch(/price/i);
     expect(manapoolCalls).toHaveLength(1);
     expect(manapoolCalls[0]).toContain('scryfall_ids=bolt-id');
   });
@@ -346,7 +346,6 @@ describe('scryfall service', () => {
       collectorNumber: '128',
     });
     expect(resolved.marketUrl).toBe('https://manapool.com/card/mh3/128/lightning-bolt');
-    expect(resolved.manapoolPriceCents).toBeNull();
   });
 
   it('returns set autocomplete choices filtered by code or name', async () => {

@@ -1,18 +1,22 @@
+import { getLogger } from '../utils/logger.js';
+
 const MANAPOOL_BASE = 'https://manapool.com/api/v1';
 const MIN_REQUEST_INTERVAL_MS = 100;
+/** How long to hold off after a 429 whose `Retry-After` is missing or unreadable. */
+const DEFAULT_HOLD_MS = 60_000;
 
-interface ManapoolSingle {
+/** Only the link is read: the response also carries prices, which are not ours to store. */
+interface ManapoolProduct {
   url?: string | null;
-  price_cents?: number | null;
 }
 
-interface ManapoolSinglesResponse {
-  data?: ManapoolSingle[] | null;
+interface ManapoolProductsResponse {
+  data?: ManapoolProduct[] | null;
 }
 
 /**
  * A tiny sequential queue that enforces a minimum interval between outbound
- * Manapool requests, mirroring the Scryfall client's rate limiter.
+ * Manapool requests.
  */
 class RateLimiter {
   private lastRequestAt = 0;
@@ -34,41 +38,50 @@ class RateLimiter {
 
 const limiter = new RateLimiter();
 
-export interface ManapoolPrinting {
-  url: string;
-  priceCents: number | null;
+/** Until when Manapool has asked us to send nothing, in epoch ms. */
+let heldUntil = 0;
+
+/** The end of a 429's wait. `Retry-After` is a number of seconds or an HTTP date. */
+function holdEnd(retryAfter: string | null): number {
+  const now = Date.now();
+  const seconds = retryAfter?.trim() ? Number(retryAfter) : NaN;
+  const end = Number.isNaN(seconds) ? Date.parse(retryAfter ?? '') : now + seconds * 1000;
+  return end > now ? end : now + DEFAULT_HOLD_MS;
 }
 
 /**
- * Look up the canonical Manapool listing for a specific Scryfall printing.
- * Returns null (with no network call) when MANAPOOL_API_KEY is not
- * configured, and null on any request failure or empty result so callers can
- * fall back to a locally-built link.
+ * The first matching product's link, or null on any failure or empty result.
+ *
+ * After a 429 nothing is sent until Manapool's `Retry-After` has passed. A
+ * lookup made in that time returns null at once rather than waiting: the link
+ * is optional, and a member's command is waiting on it.
  */
-export async function lookupManapoolPrinting(scryfallId: string): Promise<ManapoolPrinting | null> {
-  const apiKey = process.env.MANAPOOL_API_KEY;
-  if (!apiKey || !scryfallId) {
-    return null;
-  }
-
+async function lookupUrl(path: string, apiKey: string): Promise<string | null> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
-    const response = await limiter.run(() =>
-      fetch(`${MANAPOOL_BASE}/products/singles?scryfall_ids=${encodeURIComponent(scryfallId)}`, {
+    return await limiter.run(async () => {
+      if (Date.now() < heldUntil) {
+        return null;
+      }
+      const response = await fetch(`${MANAPOOL_BASE}${path}`, {
         headers: { 'X-ManaPool-Access-Token': apiKey },
         signal: controller.signal,
-      }),
-    );
-    if (!response.ok) {
-      return null;
-    }
-    const body = (await response.json()) as ManapoolSinglesResponse;
-    const entry = body.data?.[0];
-    if (!entry?.url) {
-      return null;
-    }
-    return { url: entry.url, priceCents: entry.price_cents ?? null };
+      });
+      if (response.status === 429) {
+        heldUntil = holdEnd(response.headers.get('Retry-After'));
+        getLogger().warn(
+          { until: new Date(heldUntil).toISOString() },
+          'Manapool rate limit hit; pausing link lookups',
+        );
+        return null;
+      }
+      if (!response.ok) {
+        return null;
+      }
+      const body = (await response.json()) as ManapoolProductsResponse;
+      return body.data?.[0]?.url ?? null;
+    });
   } catch {
     return null;
   } finally {
@@ -76,12 +89,19 @@ export async function lookupManapoolPrinting(scryfallId: string): Promise<Manapo
   }
 }
 
-interface ManapoolSealedProduct {
-  url?: string | null;
-}
-
-interface ManapoolSealedResponse {
-  data?: ManapoolSealedProduct[] | null;
+/**
+ * Look up the canonical Manapool page for a specific Scryfall printing.
+ * Returns null (with no network call) when MANAPOOL_API_KEY is not
+ * configured, and null on any request failure or empty result so callers can
+ * fall back to a locally-built link. The price in the response is not read,
+ * for the reasons on `lookupManapoolSealedProduct`.
+ */
+export async function lookupManapoolPrinting(scryfallId: string): Promise<string | null> {
+  const apiKey = process.env.MANAPOOL_API_KEY;
+  if (!apiKey || !scryfallId) {
+    return null;
+  }
+  return lookupUrl(`/products/singles?scryfall_ids=${encodeURIComponent(scryfallId)}`, apiKey);
 }
 
 /**
@@ -104,7 +124,7 @@ interface ManapoolSealedResponse {
  *    them, do not return them, and `sealed_cache` has no price column. A
  *    listing lives for 30 days; a marketplace price snapshot taken at post
  *    time is wrong for most of that window, and we are not in the business of
- *    storing another marketplace's pricing data. `ManapoolSealedProduct`
+ *    storing another marketplace's pricing data. `ManapoolProduct`
  *    above declares `url` and nothing else on purpose — that type is the
  *    guard.
  * 2. THIS IS ONE CALL PER LISTING, USER-INITIATED, AND MUST STAY THAT WAY.
@@ -120,24 +140,5 @@ export async function lookupManapoolSealedProduct(mtgjsonUuid: string): Promise<
   if (!apiKey || !mtgjsonUuid) {
     return null;
   }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
-  try {
-    const response = await limiter.run(() =>
-      fetch(`${MANAPOOL_BASE}/products/sealed?mtgjson_uuids=${encodeURIComponent(mtgjsonUuid)}`, {
-        headers: { 'X-ManaPool-Access-Token': apiKey },
-        signal: controller.signal,
-      }),
-    );
-    if (!response.ok) {
-      return null;
-    }
-    const body = (await response.json()) as ManapoolSealedResponse;
-    return body.data?.[0]?.url ?? null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
+  return lookupUrl(`/products/sealed?mtgjson_uuids=${encodeURIComponent(mtgjsonUuid)}`, apiKey);
 }

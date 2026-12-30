@@ -265,7 +265,6 @@ export async function resolveCard(
       cardImageUrl: cached.cardImageUrl,
       collectorNumber: cached.collectorNumber,
       marketUrl: cached.manapoolUrl,
-      manapoolPriceCents: cached.manapoolPriceCents,
       resolved: cached.resolved === 1,
     };
   }
@@ -286,9 +285,9 @@ export async function resolveCard(
     const cardSetCode = card.set ?? null;
     const cardCollectorNumber = card.collector_number ?? null;
     const isPaperCard = card.games?.includes('paper') ?? false;
-    const manapool = isPaperCard && scryfallId ? await lookupManapoolPrinting(scryfallId) : null;
+    const manapoolUrl = isPaperCard && scryfallId ? await lookupManapoolPrinting(scryfallId) : null;
     const marketUrl = isPaperCard
-      ? (manapool?.url ??
+      ? (manapoolUrl ??
         buildManapoolUrl({
           cardName: card.name,
           cardSet: cardSetCode,
@@ -303,7 +302,6 @@ export async function resolveCard(
       cardImageUrl: pickImageUrl(card),
       collectorNumber: cardCollectorNumber,
       marketUrl,
-      manapoolPriceCents: manapool?.priceCents ?? null,
       resolved: true,
     };
     upsertCachedCard({
@@ -315,7 +313,6 @@ export async function resolveCard(
       cardImageUrl: resolved.cardImageUrl,
       collectorNumber: resolved.collectorNumber,
       manapoolUrl: resolved.marketUrl,
-      manapoolPriceCents: resolved.manapoolPriceCents,
       resolved: true,
     });
     return resolved;
@@ -332,7 +329,6 @@ export async function resolveCard(
     cardImageUrl: null,
     collectorNumber: null,
     marketUrl: null,
-    manapoolPriceCents: null,
     resolved: false,
   };
   // Being rate limited says nothing about the card, so don't remember it as
@@ -349,7 +345,6 @@ export async function resolveCard(
     cardImageUrl: null,
     collectorNumber: null,
     manapoolUrl: null,
-    manapoolPriceCents: null,
     resolved: false,
   });
   return fallback;

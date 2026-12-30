@@ -102,7 +102,6 @@ export const cardCache = sqliteTable(
     cardImageUrl: text('card_image_url'),
     collectorNumber: text('collector_number'),
     manapoolUrl: text('manapool_url'),
-    manapoolPriceCents: integer('manapool_price_cents'),
     resolved: integer('resolved').notNull().default(0),
     resolvedAt: integer('resolved_at').notNull(),
     expiresAt: integer('expires_at').notNull(),

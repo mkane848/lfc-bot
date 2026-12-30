@@ -103,9 +103,9 @@ Source of truth: `src/db/schema.ts`. All timestamps are Unix milliseconds.
 
 There is no `listing_type` field — `/sell`, `/buy`, and `/trade` were
 replaced by the `intent` (`have`/`want`) + `accepts` (`cash`/`trade`/`both`)
-model in the 1.3.0–1.4.0 range. `manapool_price_cents` lives only on
-`card_cache`, not on `listings`; sealed listings never store a price of any
-kind beyond the poster's own `price_cents` ask/max.
+model in the 1.3.0–1.4.0 range. The only price stored anywhere is the
+poster's own `price_cents` ask/max; migration `0011` dropped the Manapool
+price that `card_cache` used to hold.
 
 Sealed listings are ordinary rows in this table, added in the
 0004 migration (`kind` defaulting to `'card'` for every pre-existing row, the
@@ -147,7 +147,6 @@ Append-only; not used for deduplication. Digest selection always uses
 | `card_image_url` | TEXT, nullable | |
 | `collector_number` | TEXT, nullable | |
 | `manapool_url` | TEXT, nullable | |
-| `manapool_price_cents` | INTEGER, nullable | |
 | `resolved` | INTEGER, default 0 | 1 after a successful Scryfall lookup, 0 for a temporary fallback entry |
 | `resolved_at` | INTEGER | |
 | `expires_at` | INTEGER | `resolved_at + 24h` |
@@ -349,9 +348,10 @@ Service: `src/services/scryfall.ts`.
 
 Service: `src/services/manapool.ts`. Two independent lookups sharing one rate limiter, one for card printings and one for sealed products.
 
-- Card printings: `GET /api/v1/products/singles?scryfall_ids={id}` (`lookupManapoolPrinting`), returning a URL and `priceCents`. When no live Manapool match exists, `resolveCard` falls back to a locally-built manapool.com URL from card name/set/collector number. `manapool_price_cents` is stored only in `card_cache`; `listings.market_url` is copied from the resolved card at listing-creation or edit time.
+- Card printings: `GET /api/v1/products/singles?scryfall_ids={id}` (`lookupManapoolPrinting`), returning **only** a URL (the response's `price_cents` is never read or stored). When no live Manapool match exists, `resolveCard` falls back to a locally-built manapool.com URL from card name/set/collector number. `listings.market_url` is copied from the resolved card at listing-creation or edit time.
 - Sealed product: `GET /api/v1/products/sealed?mtgjson_uuids={uuid}` (`lookupManapoolSealedProduct`), returning **only** a URL — the endpoint also returns `low_price`/`price_market`, and those fields are deliberately never read or stored; no marketplace pricing exists anywhere for a sealed listing. One call per listing, made only when a member posts or edits that exact product — Mana Pool's Terms of Use prohibit cataloging/bulk-storing their content, so there is no nightly harvest of the ~4,000-product catalog and there must not be one added later.
 - Both requests use header `X-ManaPool-Access-Token`, gated on the optional `MANAPOOL_API_KEY` env var — with no key set, both are a no-op (no network call) and a sealed listing gets no link at all.
+- After a 429, nothing is sent until its `Retry-After` has passed (a minute if the header is missing). Lookups in that time return `null` at once, so a command never waits: a card listing gets the locally-built link and a sealed one gets none.
 - Own 100ms rate limiter, separate from Scryfall's; a 15s timeout, failures return `null` rather than surfacing an error. Neither lookup is retried — an optional enrichment sitting in front of a user-facing command is not worth a retry.
 
 ## Sealed Product Catalog
@@ -577,7 +577,7 @@ DISCORD_ALERT_WEBHOOK_URL=
 - All database access uses Drizzle parameter binding.
 - Admin commands require Manage Server permission, enforced both declaratively and at runtime.
 - Users can only edit, fulfill, or delete their own listings; `/admin remove` is the only moderation override, scoped to the same server.
-- Stored data is limited to Discord user IDs, display names, listing content, and Scryfall/MTGJSON/Manapool/TCGCSV card and sealed-product metadata (TCGCSV: names, sets and numbers only, never prices). Manapool pricing data is cached transiently for card printings only (`card_cache.manapool_price_cents`, 24h TTL); sealed listings never store or display any Manapool pricing data.
+- Stored data is limited to Discord user IDs, display names, listing content, and Scryfall/MTGJSON/Manapool/TCGCSV card and sealed-product metadata (TCGCSV: names, sets and numbers only, never prices). Manapool pricing data is never read, stored or displayed.
 - When the bot is removed from a guild, that guild's data is marked for deletion and purged after 30 days.
 - The bot does not send unsolicited DMs outside configured digests.
 

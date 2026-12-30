@@ -258,7 +258,6 @@ describe('handleEditModal', () => {
       cardImageUrl: null,
       collectorNumber: null,
       marketUrl: null,
-      manapoolPriceCents: null,
       resolved: false,
     });
     const i = fakeModalSubmitInteraction({
@@ -363,7 +362,6 @@ describe('handleEditModal', () => {
       cardImageUrl: null,
       collectorNumber: null,
       marketUrl: null,
-      manapoolPriceCents: null,
       resolved: false,
     });
     const i = fakeModalSubmitInteraction({

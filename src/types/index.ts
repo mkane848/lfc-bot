@@ -63,7 +63,6 @@ export interface ResolvedCard {
   cardImageUrl?: string | null;
   collectorNumber?: string | null;
   marketUrl?: string | null;
-  manapoolPriceCents?: number | null;
   /** The source catalog's id for this exact printing, when it has one (not set for MTG). */
   catalogId?: string | null;
   /** The printing's language when the catalog row fixes it (a Japanese print is `ja`). */

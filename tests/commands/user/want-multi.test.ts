@@ -74,7 +74,6 @@ function resolved(name: string, ok = true) {
     cardImageUrl: ok ? 'http://img/x.png' : null,
     collectorNumber: ok ? '1' : null,
     marketUrl: null,
-    manapoolPriceCents: null,
     resolved: ok,
   };
 }

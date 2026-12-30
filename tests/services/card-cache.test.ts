@@ -20,7 +20,6 @@ describe('card cache', () => {
       cardImageUrl: 'http://img/black-lotus.png',
       collectorNumber: '232',
       manapoolUrl: 'https://manapool.com/card/lea/232/black-lotus',
-      manapoolPriceCents: 4500000,
       resolved: true,
     });
     const row = getCachedCard('black-lotus::LEA');
@@ -28,7 +27,6 @@ describe('card cache', () => {
     expect(row?.resolved).toBe(1);
     expect(row?.collectorNumber).toBe('232');
     expect(row?.manapoolUrl).toBe('https://manapool.com/card/lea/232/black-lotus');
-    expect(row?.manapoolPriceCents).toBe(4500000);
   });
 
   it('prunes expired rows and treats them as a miss', () => {
