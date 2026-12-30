@@ -3,12 +3,20 @@ import { PROJECT_VERSION } from '../utils/version.js';
 import { buildManapoolUrl } from '../utils/manapool.js';
 import type { CardFinish, CardVariant, ResolvedCard } from '../types/index.js';
 import { normalizeCardName } from '../utils/validation.js';
+import { getLogger } from '../utils/logger.js';
 import { retryWithBackoff } from '../utils/retry.js';
 import { buildCacheKey, getCachedCard, upsertCachedCard } from './card-cache.js';
 import { lookupManapoolPrinting } from './manapool.js';
 
 const SCRYFALL_BASE = 'https://api.scryfall.com';
-const MIN_REQUEST_INTERVAL_MS = 100;
+
+// Scryfall's published limits (https://scryfall.com/docs/api/rate-limits).
+/** `/cards/search` and `/cards/named`: 2 requests per second. */
+const LOOKUP_INTERVAL_MS = 500;
+/** Every other method this bot calls: 10 requests per second. */
+const SUGGESTION_INTERVAL_MS = 100;
+/** How long Scryfall limits access after a 429. Ignoring one can end in a ban. */
+const LOCKOUT_MS = 30_000;
 
 const SET_LIST_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const ATTEMPT_TIMEOUT_MS = 5000;
@@ -47,35 +55,67 @@ export interface ResolveCardOptions {
   collectorNumber?: string | null;
 }
 
+/** Thrown when Scryfall answers 429, or instead of calling it during the lockout. */
+class RateLimitedError extends Error {}
+
+/** When Scryfall's last 429 stops applying, in epoch ms. Shared by both queues. */
+let lockedOutUntil = 0;
+
 /**
- * A tiny sequential queue that enforces Scryfall's minimum request interval.
- * Every outbound request is serialized so a burst of autocomplete calls cannot
- * trip the rate limiter.
+ * A tiny sequential queue that keeps requests at least `intervalMs` apart and
+ * sends none while Scryfall has the bot locked out. A queue either waits the
+ * lockout out or, when nobody could wait that long, fails its requests at once.
  */
 class RateLimiter {
   private lastRequestAt = 0;
   private chain: Promise<unknown> = Promise.resolve();
+  private readonly intervalMs: number;
+  private readonly waitsOutLockout: boolean;
+
+  constructor(intervalMs: number, waitsOutLockout: boolean) {
+    this.intervalMs = intervalMs;
+    this.waitsOutLockout = waitsOutLockout;
+  }
 
   run<T>(task: () => Promise<T>): Promise<T> {
     const result = this.chain.then(async () => {
-      const wait = this.lastRequestAt + MIN_REQUEST_INTERVAL_MS - Date.now();
-      if (wait > 0) {
-        await new Promise((resolve) => setTimeout(resolve, wait));
-      }
+      await this.waitForTurn();
       this.lastRequestAt = Date.now();
       return task();
     });
     this.chain = result.catch(() => undefined);
     return result;
   }
+
+  private async waitForTurn(): Promise<void> {
+    // Checked again after each wait: the other queue may have hit a 429 since.
+    for (;;) {
+      const now = Date.now();
+      if (now < lockedOutUntil && !this.waitsOutLockout) {
+        throw new RateLimitedError('Scryfall is limiting requests');
+      }
+      const wait = Math.max(this.lastRequestAt + this.intervalMs, lockedOutUntil) - now;
+      if (wait <= 0) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
 }
 
-const limiter = new RateLimiter();
+/** Card lookups. Their commands defer the reply, so they have 15 minutes. */
+const lookups = new RateLimiter(LOOKUP_INTERVAL_MS, true);
+/**
+ * Autocomplete, which has 3 seconds and can't be deferred. Its own queue, so a
+ * suggestion never waits behind the slower card lookups.
+ */
+const suggestions = new RateLimiter(SUGGESTION_INTERVAL_MS, false);
 
 /**
  * One Scryfall request attempt. A 404 is a definitive "not found" and
  * resolves to `null` without retrying; any other non-2xx status or thrown
- * network/timeout error throws so the caller can retry it.
+ * network/timeout error throws so the caller can retry it. A 429 also starts
+ * the lockout that both queues respect.
  */
 async function scryfallFetchOnce<T>(
   path: string,
@@ -99,6 +139,11 @@ async function scryfallFetchOnce<T>(
     if (response.status === 404) {
       return null;
     }
+    if (response.status === 429) {
+      lockedOutUntil = Date.now() + LOCKOUT_MS;
+      getLogger().warn({ path: path.split('?')[0] }, 'Scryfall rate limit hit; pausing requests');
+      throw new RateLimitedError('Scryfall request failed with status 429');
+    }
     if (!response.ok) {
       throw new Error(`Scryfall request failed with status ${response.status}`);
     }
@@ -109,19 +154,23 @@ async function scryfallFetchOnce<T>(
 }
 
 /**
- * Fetch from Scryfall, retrying transient failures (timeouts, network errors,
- * non-404 error responses) once before giving up. The commands that resolve a
- * card defer their reply first, so they have time for the retry; autocomplete
- * can't be deferred and makes its own single attempt (`autocompleteCards`).
+ * Fetch from Scryfall through `queue`, retrying a transient failure (timeout,
+ * network error, non-404 error response) once before giving up with `null`. The
+ * retry takes its own turn in the queue, so it is spaced like any other request
+ * and never lands inside a lockout. Still being limited after that throws
+ * `RateLimitedError`, so a caller can tell it from "no such card".
  */
-async function scryfallFetch<T>(path: string): Promise<T | null> {
+async function scryfallFetch<T>(queue: RateLimiter, path: string): Promise<T | null> {
   try {
-    return await retryWithBackoff(() => scryfallFetchOnce<T>(path), {
+    return await retryWithBackoff(() => queue.run(() => scryfallFetchOnce<T>(path)), {
       attempts: 2,
       baseDelayMs: 300,
       maxDelayMs: 1500,
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof RateLimitedError) {
+      throw err;
+    }
     return null;
   }
 }
@@ -133,29 +182,29 @@ async function scryfallFetch<T>(path: string): Promise<T | null> {
  * Discord discards an autocomplete response after 3 seconds, so this makes one
  * short attempt with no retry, bounded by `deadline` (epoch ms) when given. A
  * request whose deadline passes while it waits in the rate-limit queue is
- * skipped, so a burst of stale keystrokes can't delay the card lookups queued
- * behind it.
+ * skipped, so a burst of stale keystrokes can't delay the newest one. During a
+ * lockout there are no suggestions, and no request is made.
  */
 export async function autocompleteCards(query: string, deadline = Infinity): Promise<string[]> {
   const q = query.trim();
   if (!q) {
     return [];
   }
-  const data = await limiter.run(async () => {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) {
-      return null;
-    }
-    try {
+  try {
+    const data = await suggestions.run(async () => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        return null;
+      }
       return await scryfallFetchOnce<AutocompleteResponse>(
         `/cards/autocomplete?q=${encodeURIComponent(q)}&include_extras=true`,
         Math.min(AUTOCOMPLETE_TIMEOUT_MS, remaining),
       );
-    } catch {
-      return null;
-    }
-  });
-  return data?.data.slice(0, 25) ?? [];
+    });
+    return data?.data.slice(0, 25) ?? [];
+  } catch {
+    return [];
+  }
 }
 
 function pickImageUrl(card: ScryfallCard): string | null {
@@ -195,8 +244,9 @@ const VARIANT_PREDICATES: Record<CardVariant, string> = {
  * Resolve a full card name against Scryfall. Uses the database cache first,
  * then a printing-filtered search (when any printing details are given) or
  * the fuzzy endpoint, and falls back to an unresolved raw-name entry when
- * Scryfall is unreachable. Also resolves the card's Manapool link, preferring
- * a live lookup and falling back to a locally-built URL.
+ * Scryfall is unreachable. A lookup that hits Scryfall's rate limit waits out
+ * the lockout and tries once more. Also resolves the card's Manapool link,
+ * preferring a live lookup and falling back to a locally-built URL.
  */
 export async function resolveCard(
   input: string,
@@ -220,32 +270,15 @@ export async function resolveCard(
     };
   }
 
-  const hasPrintingFilter = Boolean(cardSet || finish || variant || collectorNumber);
-  let card: ScryfallCard | null;
-  if (hasPrintingFilter) {
-    let query = `!"${input}"`;
-    if (cardSet) query += ` set:${cardSet.replace(/[^a-zA-Z0-9]/g, '')}`;
-    if (finish) query += FINISH_PREDICATES[finish];
-    if (variant) query += VARIANT_PREDICATES[variant];
-    if (collectorNumber) query += ` cn:${collectorNumber.replace(/[^A-Za-z0-9★-]/g, '')}`;
-    const search = await limiter.run(() =>
-      scryfallFetch<{ data: ScryfallCard[] }>(`/cards/search?q=${encodeURIComponent(query)}`),
-    );
-    card = search?.data?.[0] ?? null;
-    // Printing-filtered search can be brittle; fall back to a plain fuzzy lookup.
-    if (!card) {
-      card = await fuzzyLookup(input);
+  let card: ScryfallCard | null = null;
+  let rateLimited = false;
+  try {
+    card = await findCard(input, options);
+  } catch (err) {
+    if (!(err instanceof RateLimitedError)) {
+      throw err;
     }
-  } else {
-    // With no printing filter, prefer a paper printing over Scryfall's fuzzy
-    // default, which can land on a digital-only (MTGO/Arena) printing that
-    // has no real-world market and therefore no Manapool listing.
-    const paperSearch = await limiter.run(() =>
-      scryfallFetch<{ data: ScryfallCard[] }>(
-        `/cards/search?q=${encodeURIComponent(`!"${input}" game:paper`)}`,
-      ),
-    );
-    card = paperSearch?.data?.[0] ?? (await fuzzyLookup(input));
+    rateLimited = true;
   }
 
   if (card?.name) {
@@ -302,6 +335,11 @@ export async function resolveCard(
     manapoolPriceCents: null,
     resolved: false,
   };
+  // Being rate limited says nothing about the card, so don't remember it as
+  // unknown for a day.
+  if (rateLimited) {
+    return fallback;
+  }
   upsertCachedCard({
     cacheKey,
     scryfallId: null,
@@ -317,9 +355,29 @@ export async function resolveCard(
   return fallback;
 }
 
-function fuzzyLookup(input: string): Promise<ScryfallCard | null> {
-  return limiter.run(() =>
-    scryfallFetch<ScryfallCard>(`/cards/named?fuzzy=${encodeURIComponent(input)}`),
+/** Look a card up by exact name and printing, then by Scryfall's fuzzy match. */
+async function findCard(input: string, options: ResolveCardOptions): Promise<ScryfallCard | null> {
+  const { cardSet, finish, variant, collectorNumber } = options;
+  let query = `!"${input}"`;
+  if (cardSet || finish || variant || collectorNumber) {
+    if (cardSet) query += ` set:${cardSet.replace(/[^a-zA-Z0-9]/g, '')}`;
+    if (finish) query += FINISH_PREDICATES[finish];
+    if (variant) query += VARIANT_PREDICATES[variant];
+    if (collectorNumber) query += ` cn:${collectorNumber.replace(/[^A-Za-z0-9★-]/g, '')}`;
+  } else {
+    // With no printing filter, prefer a paper printing over Scryfall's fuzzy
+    // default, which can land on a digital-only (MTGO/Arena) printing that
+    // has no real-world market and therefore no Manapool listing.
+    query += ' game:paper';
+  }
+  const search = await scryfallFetch<{ data: ScryfallCard[] }>(
+    lookups,
+    `/cards/search?q=${encodeURIComponent(query)}`,
+  );
+  // The exact search can be brittle; fall back to a plain fuzzy lookup.
+  return (
+    search?.data?.[0] ??
+    (await scryfallFetch<ScryfallCard>(lookups, `/cards/named?fuzzy=${encodeURIComponent(input)}`))
   );
 }
 
@@ -329,7 +387,13 @@ async function loadSetList(): Promise<ScryfallSet[]> {
   if (setListCache && Date.now() - setListCache.fetchedAt < SET_LIST_TTL_MS) {
     return setListCache.sets;
   }
-  const data = await limiter.run(() => scryfallFetch<SetListResponse>('/sets'));
+  let data: SetListResponse | null;
+  try {
+    data = await scryfallFetch<SetListResponse>(suggestions, '/sets');
+  } catch {
+    // Rate limited: offer the last list, however old, rather than none.
+    return setListCache?.sets ?? [];
+  }
   const sets = data?.data ?? [];
   if (sets.length > 0) {
     setListCache = { sets, fetchedAt: Date.now() };
