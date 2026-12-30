@@ -95,14 +95,16 @@ A digest that repeatedly fails to send at all destinations triggers a
 critical alert to `DISCORD_ALERT_WEBHOOK_URL`, if configured — that's the
 fastest way to notice this without checking manually.
 
-## "View on Manapool" links are missing or prices aren't showing
+## "View on Manapool" links are missing
 
 This is expected, not a bug, when `MANAPOOL_API_KEY` isn't set — the bot
 falls back to a locally-built link (or no link, if the set/collector number
-aren't known) and never shows a live price. Set `MANAPOOL_API_KEY` in `.env`
-to a token from
+aren't known). Set `MANAPOOL_API_KEY` in `.env` to a token from
 <https://manapool.com/seller/integrations/manapool-api> and restart to
-enable live links and pricing.
+enable live links. The bot never shows Manapool's prices.
+
+With a key set, the same fallback applies for a while after Manapool answers
+"too many requests": the log says `Manapool rate limit hit` and until when.
 
 ## Database looks locked or corrupted
 

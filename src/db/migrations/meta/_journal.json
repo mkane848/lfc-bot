@@ -78,6 +78,13 @@
       "when": 1798500000000,
       "tag": "0010_digest_last_listing",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798633605248,
+      "tag": "0011_drop_manapool_price",
+      "breakpoints": true
     }
   ]
 }

@@ -486,9 +486,8 @@ will fail `npm run lint`. Keep interaction assertions in `tests/commands/user/`.
   plus a `tcgplayer_product_id`/name mapping fallback for the 773 products with no
   TCGplayer ID — and it would serve prices up to 24h stale. One call per listing is
   simpler, fresher, and mirrors the existing singles path.
-- **Storing a market price for card listings.** `ResolvedCard.manapoolPriceCents` is
-  already resolved and cached but never persisted; `market_price_cents` now exists, so
-  wiring it up is a one-line follow-up. Not part of this change.
+- **Storing a market price for card listings.** Since ruled out: Mana Pool's terms bar
+  automated tools from storing its content, so the bot no longer reads its prices at all.
 - **A `kind` filter on `/search`** — names are unique across the sealed catalog and
   collisions with card names are negligible.
 - **`/have-multi` and `/want-multi` sealed support** — they share the resolve helpers, so a

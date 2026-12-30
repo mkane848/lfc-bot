@@ -63,8 +63,7 @@ Listings can also carry a language and, for graded slabs, a grade
    from your environment or your `.env` file, and the token is never committed.
    During development, set `DISCORD_GUILD_ID` to register commands only to your
    test server. Optionally set `MANAPOOL_API_KEY` to enable live "View on
-   Manapool" links and price lookups for exact printings, and product links
-   for sealed listings.
+   Manapool" links for exact printings, and product links for sealed listings.
 
 3. Run migrations and start the bot:
 

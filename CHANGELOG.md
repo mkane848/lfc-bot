@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/edit` wait and then finish, and autocomplete shows no card suggestions.
 - A card that couldn't be looked up because of Scryfall's limit is no longer
   remembered as unknown for a day.
+- After Mana Pool answers "too many requests", the bot now sends it nothing
+  until the wait it asked for is over. New card listings use the built-in link
+  meanwhile, and new sealed listings have no link.
+
+### Removed
+
+- The bot no longer reads or saves Mana Pool's card prices, which it never
+  showed. Prices already saved are deleted from the database at startup. Links
+  to Mana Pool stay.
 
 ## [1.9.0] - 2026-12-29
 

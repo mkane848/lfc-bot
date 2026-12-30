@@ -61,7 +61,6 @@ beforeEach(() => {
     cardImageUrl: 'http://img/lotus.png',
     collectorNumber: '232',
     marketUrl: null,
-    manapoolPriceCents: null,
     resolved: true,
   });
 });
@@ -105,7 +104,6 @@ describe('/want', () => {
       cardImageUrl: null,
       collectorNumber: null,
       marketUrl: null,
-      manapoolPriceCents: null,
       resolved: false,
     });
     const i = interaction({ card_name: 'Not A Card' });

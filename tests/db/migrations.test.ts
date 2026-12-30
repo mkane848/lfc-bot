@@ -283,3 +283,31 @@ describe('0008_catalog_sets_import_version', () => {
     });
   });
 });
+
+describe('0011_drop_manapool_price', () => {
+  it('deletes the saved prices and keeps the rest of each cached card', () => {
+    const db = new Database(':memory:');
+    try {
+      applyMigrations(db, { through: '0010' });
+      db.exec(
+        `INSERT INTO card_cache
+           (cache_key, card_name, card_name_normalized, manapool_url, manapool_price_cents,
+            resolved, resolved_at, expires_at)
+         VALUES ('k', 'Black Lotus', 'black lotus',
+                 'https://manapool.com/card/lea/232/black-lotus', 4500000, 1, 1, 10)`,
+      );
+
+      applyMigrations(db, { from: '0011' });
+
+      const row = db.prepare('SELECT * FROM card_cache').get() as Record<string, unknown>;
+      expect(row).not.toHaveProperty('manapool_price_cents');
+      expect(row).toMatchObject({
+        card_name: 'Black Lotus',
+        manapool_url: 'https://manapool.com/card/lea/232/black-lotus',
+        expires_at: 10,
+      });
+    } finally {
+      db.close();
+    }
+  });
+});

@@ -53,9 +53,9 @@ Copy `.env.example` to `.env`. Required: `DISCORD_TOKEN` and
 `DISCORD_GUILD_ID` (registers commands to a test guild in development instead
 of globally), `NODE_ENV`, `LOG_LEVEL`, `HEALTH_PORT` (default `3000`),
 `MANAPOOL_API_KEY` (a Mana Pool API access token, `mpat_...`; enables live
-"View on Manapool" links and price lookups for exact printings, otherwise the
-bot falls back to a locally-built link or none), and `DISCORD_ALERT_WEBHOOK_URL`
-(Discord webhook URL to receive critical error alerts; leave empty to disable).
+"View on Manapool" links for exact printings, otherwise the bot falls back to a
+locally-built link or none), and `DISCORD_ALERT_WEBHOOK_URL` (Discord webhook
+URL to receive critical error alerts; leave empty to disable).
 
 Never read, quote, or commit `.env`; it contains the bot token. `.env.example`
 is the documentation surface for environment variables.
@@ -178,7 +178,10 @@ behavior changes; do not weaken assertions to make a change pass.
   frozen onto the row (`listings.market_url`) and the card cache — it is
   not re-fetched live when rendering embeds or digests. `src/utils/manapool.ts`
   builds the local fallback URL; `src/services/manapool.ts` does the live
-  lookup and is a no-op (no network call) when `MANAPOOL_API_KEY` is unset.
+  lookup and is a no-op (no network call) when `MANAPOOL_API_KEY` is unset. It
+  reads the link only, never a price: Mana Pool's terms bar automated tools
+  from storing its content. After a 429 it sends nothing until `Retry-After`
+  has passed, and lookups in that time return no link at once.
 - When the bot is removed from a guild, that guild's data is removed after a
   30-day retention window.
 - Discord interaction custom IDs are encoded/decoded in `src/utils/customId.ts`

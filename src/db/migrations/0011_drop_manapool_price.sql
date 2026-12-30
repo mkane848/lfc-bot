@@ -1,0 +1,1 @@
+ALTER TABLE `card_cache` DROP COLUMN `manapool_price_cents`;
