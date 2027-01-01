@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   showed. Prices already saved are deleted from the database at startup. Links
   to Mana Pool stay.
 
+### Security
+
+- Updated `ws`, which discord.js uses for the Discord gateway connection, from
+  8.23.2 to 8.23.4 for two high-severity advisories (GHSA-8862-65x6-997w and
+  GHSA-25qv-j4h4-x525) where crafted messages could tie up the bot.
+
 ## [1.9.0] - 2026-12-29
 
 ### Added
